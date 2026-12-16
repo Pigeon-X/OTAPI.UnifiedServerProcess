@@ -7,7 +7,36 @@ USP compiles a patched Terraria core into two assemblies:
 - OTAPI.Runtime.dll — runtime hooks (On.*) generated for extension points
 
 
-## Install via NuGet (recommended)
+## Pigeon-X · Terraria 1.4.6.2
+
+This tag uses OTAPI.Upcoming 3.3.18. It fixes the assembly scope of ThreadLocal<T> and generic member signatures used by Terraria.TileData.NULLREF and EMPTYREF. The companion [UnifierTSL tree](https://github.com/Pigeon-X/UnifierTSL/tree/1.4.6.2) requires the local package `OTAPI.USP 1.2.0-terraria.1.4.6.2`. The game version is the Git tag. No public NuGet release is required.
+
+Use a clean checkout with a .NET 9 runtime and a current SDK supporting net9.0. From this repository root in PowerShell, run the following commands. The patcher rewrites files in its working directory, so use a fresh copy of the build output.
+
+```powershell
+$v = '1.2.0-terraria.1.4.6.2'
+$flags = @("-p:Version=$v", "-p:InformationalVersion=$v", '-p:AssemblyVersion=1.2.0.0', '-p:FileVersion=1.2.0.0', '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:DisableGitVersion=true')
+dotnet test src/OTAPI.UnifiedServerProcess.UnitTests -c Release @flags
+if ($LASTEXITCODE) { throw 'Tests failed' }
+dotnet build src/OTAPI.UnifiedServerProcess -c Release @flags
+if ($LASTEXITCODE) { throw 'Build failed' }
+$core = dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 9\.' } | Select-Object -Last 1
+if ($core -notmatch '^Microsoft.NETCore.App (9\.\S+) \[(.+)\]$') { throw '.NET 9 runtime required' }
+$env:OTAPI_USP_CORELIB_DIR = Join-Path $Matches[2] $Matches[1]
+$work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+Copy-Item src/OTAPI.UnifiedServerProcess/bin/Release/net9.0 $work -Recurse
+$feed = New-Item -ItemType Directory -Force ../feed
+Push-Location $work
+try {
+    dotnet OTAPI.UnifiedServerProcess.dll
+    if ($LASTEXITCODE) { throw 'Patch failed' }
+    Copy-Item OTAPI.USP.nupkg (Join-Path $feed.FullName "OTAPI.USP.$v.nupkg")
+} finally { Pop-Location }
+```
+
+Keep the feed local. The following generic NuGet instructions describe other versions.
+
+## Install via NuGet (other versions)
 Most consumers can add USP directly from NuGet, which provides patched `OTAPI.dll` and `OTAPI.Runtime.dll` binaries alongside XML docs and symbols.
 
 ```

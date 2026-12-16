@@ -196,13 +196,17 @@ namespace OTAPI.UnifiedServerProcess
         internal static int NormalizeSelfScopedFrameworkReferences(ModuleDefinition module) {
             var localTypeNames = new HashSet<string>(EnumerateTypes(module.Types).Select(type => type.FullName),
                 StringComparer.Ordinal);
-            int normalized = 0;
+            int normalized = TileScratchReferences.Normalize(module);
             foreach (TypeReference reference in module.GetTypeReferences()) {
                 if (reference.Scope is ModuleDefinition scope
                     && scope == module
                     && reference.Namespace.StartsWith("System", StringComparison.Ordinal)
                     && !localTypeNames.Contains(reference.FullName)) {
-                    reference.Scope = module.TypeSystem.CoreLibrary;
+                    // TileData's scratch buffers use ThreadLocal<T>, exported by
+                    // System.Threading on net9, not the System.Runtime facade.
+                    reference.Scope = reference.FullName == "System.Threading.ThreadLocal`1"
+                        ? TileScratchReferences.ThreadingScope(module)
+                        : module.TypeSystem.CoreLibrary;
                     normalized++;
                 }
             }
