@@ -50,7 +50,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
             Dictionary<string, MethodDefinition> workQueue = module.GetAllTypes()
                 .SelectMany(t => t.Methods)
                 .Where(m => m.HasBody)
-                .ToDictionary(m => m.GetIdentifier());
+                .GroupBy(m => m.GetIdentifier(), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
             int iteration = 0;
             while (workQueue.Count > 0) {
@@ -93,6 +94,20 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                 track.StaticFieldTraces.RemapKeys(key => AnalysisRemap.RemapModeMethodStackKey(key, oldToNew));
                 track.StackValueTraces.RemapKeys(key => AnalysisRemap.RemapModeMethodStackKey(key, oldToNew));
             }
+        }
+
+        internal static int NormalizeCollectionOutParameterIndex(MethodDefinition method, int reportedIndex) {
+            if (reportedIndex < 0 || reportedIndex < method.Parameters.Count) {
+                return reportedIndex;
+            }
+
+            for (int i = 0; i < method.Parameters.Count; i++) {
+                if (method.Parameters[i].ParameterType is ByReferenceType) {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private static ImmutableDictionary<string, StaticFieldUsageTrack> BuildResultDictionary(
@@ -397,13 +412,14 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                 }
             }
 
-            void HandleStoreArrayElement(Instruction instruction) {
+            void HandleStoreArrayElement(Instruction instruction, ArrayType? declaredArrayType = null) {
                 if (instruction.OpCode != OpCodes.Call && instruction.OpCode != OpCodes.Callvirt) {
                     foreach (var path in MonoModCommon.Stack.AnalyzeInstructionArgsSources(method, instruction, jumpSites)) {
                         HandleStoreArrayElementInstrustions(
                             instruction,
                             path.ParametersSources.First().Instructions.Last(),
-                            path.ParametersSources.Last().Instructions.Last());
+                            path.ParametersSources.Last().Instructions.Last(),
+                            declaredArrayType);
                     }
                 }
                 // To support multi-dim array, they isn't use stelem instruction but call
@@ -412,7 +428,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                         HandleStoreArrayElementInstrustions(
                             instruction,
                             path.ParametersSources.First().Instructions.Last(),
-                            path.ParametersSources.Last().Instructions.Last());
+                            path.ParametersSources.Last().Instructions.Last(),
+                            declaredArrayType);
                     }
                 }
             }
@@ -440,12 +457,17 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                 }
             }
 
-            void HandleStoreArrayElementInstrustions(Instruction storeInstruction, Instruction loadInstanceInstruction, Instruction loadValueInstruction) {
+            void HandleStoreArrayElementInstrustions(Instruction storeInstruction, Instruction loadInstanceInstruction, Instruction loadValueInstruction, ArrayType? declaredArrayType) {
                 // Get the instance object
                 var instancePath = MonoModCommon.Stack.AnalyzeStackTopTypeAllPaths(method, loadInstanceInstruction, jumpSites)
                     .First();
                 if (instancePath.StackTopType is null)
                     return;
+                var arrayType = declaredArrayType ?? instancePath.StackTopType as ArrayType;
+                if (arrayType is null) {
+                    Console.WriteLine($"[StaticFieldReferenceAnalyzer] Skip store to non-array {instancePath.StackTopType.FullName} in {method.GetDebugName()} at {storeInstruction}");
+                    return;
+                }
                 var instanceInstr = instancePath.RealPushValueInstruction;
 
                 // Skip index 'path.ParametersSources[1]'
@@ -469,7 +491,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                     }
                     instanceSingleParamTrace = new(valueSingleFieldTraceKV.Value.TracingStaticField, []);
                     foreach (var chain in valueSingleFieldTraceKV.Value.PartTracingPaths) {
-                        if (instanceSingleParamTrace.PartTracingPaths.Add(chain.CreateEncapsulatedArrayInstance((ArrayType)instancePath.StackTopType, typeFlowSccIndex))) {
+                        if (instanceSingleParamTrace.PartTracingPaths.Add(chain.CreateEncapsulatedArrayInstance(arrayType, typeFlowSccIndex))) {
                             hasInnerChange = true;
                             instanceTraceHasChange = true;
                         }
@@ -481,7 +503,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                         valueSingleParamTrace = new(instanceSingleFieldTraceKV.Value.TracingStaticField, []);
                     }
                     foreach (var chain in instanceSingleFieldTraceKV.Value.PartTracingPaths) {
-                        if (chain.TryExtendTracingWithArrayAccess((ArrayType)instancePath.StackTopType, typeFlowSccIndex, out var newChain)
+                        if (chain.TryExtendTracingWithArrayAccess(arrayType, typeFlowSccIndex, out var newChain)
                             && valueSingleParamTrace.PartTracingPaths.Add(newChain)) {
                             hasInnerChange = true;
                             valueTraceHasChange = true;
@@ -703,7 +725,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                             HandleLoadArrayElement(instruction, true);
                         }
                         else if (methodRef.Name == "Set") {
-                            HandleStoreArrayElement(instruction);
+                            HandleStoreArrayElement(instruction, arrayType);
                         }
                     }
                     return;
@@ -758,7 +780,13 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.StaticFieldReferenceAnalysis
                 }
 
                 // Handle collection element load
-                if (CollectionElementLayer.IsLoadElementMethod(typeInheritance, method, instruction, out var tryGetOutParamIndexWithoutInstance)
+                bool isCollectionLoadMethod = CollectionElementLayer.IsLoadElementMethod(typeInheritance, method, instruction, out var tryGetOutParamIndexWithoutInstance);
+                if (isCollectionLoadMethod) {
+                    tryGetOutParamIndexWithoutInstance = NormalizeCollectionOutParameterIndex(
+                        resolvedCallee,
+                        tryGetOutParamIndexWithoutInstance);
+                }
+                if (isCollectionLoadMethod
                     // If its not a try-get method, element is just push on the stack like normal
                     && tryGetOutParamIndexWithoutInstance == -1) {
                     // Then we can handle this like normal load

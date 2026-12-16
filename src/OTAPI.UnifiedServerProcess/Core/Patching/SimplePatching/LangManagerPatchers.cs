@@ -21,7 +21,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching
         public MethodCallGraph MethodCallGraph => callGraph;
 
         public override void Patch() {
-            MethodDefinition runGame = module.GetType("Terraria.Program").GetMethod("mfwh_orig_RunGame");
+            TypeDefinition program = module.GetType("Terraria.Program");
+            MethodDefinition runGame = program.Methods.SingleOrDefault(method => method.Name == "mfwh_orig_RunGame")
+                ?? program.GetMethod("RunGame");
             Instruction callSetLanguage = runGame.Body.Instructions
                 .First(inst => inst.Operand is MethodReference { DeclaringType.Name: nameof(LanguageManager), Name: nameof(LanguageManager.SetLanguage) });
             Instruction getDefaultCulture = callSetLanguage.Previous;

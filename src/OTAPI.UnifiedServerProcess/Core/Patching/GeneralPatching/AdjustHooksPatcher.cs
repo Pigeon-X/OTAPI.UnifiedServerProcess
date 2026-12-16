@@ -22,8 +22,6 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
         public override string Name => nameof(AdjustHooksPatcher);
 
         public override void Patch(PatcherArguments arguments) {
-            TypeDefinition hookEventDelegate = arguments.MainModule.GetType("HookEvents.HookDelegate")
-                ?? throw new Exception("HookEvents.HookDelegate is not found.");
             ContextBoundMethodMap mappedMethods = arguments.LoadVariable<ContextBoundMethodMap>();
 
             foreach (TypeDefinition? type in arguments.MainModule.GetAllTypes()) {

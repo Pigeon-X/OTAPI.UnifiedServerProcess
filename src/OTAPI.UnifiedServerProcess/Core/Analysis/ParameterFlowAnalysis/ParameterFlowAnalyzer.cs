@@ -52,7 +52,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                 module.GetAllTypes()
                     .SelectMany(t => t.Methods)
                     .Where(m => m.HasBody)
-                    .ToDictionary(m => m.GetIdentifier())
+                .GroupBy(m => m.GetIdentifier(), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
             );
 
             int iteration = 0;
@@ -96,6 +97,20 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                 track.ParameterTraces.RemapKeys(key => AnalysisRemap.RemapModeMethodStackKey(key, oldToNew));
                 track.StackValueTraces.RemapKeys(key => AnalysisRemap.RemapModeMethodStackKey(key, oldToNew));
             }
+        }
+
+        internal static int NormalizeCollectionOutParameterIndex(MethodDefinition method, int reportedIndex) {
+            if (reportedIndex < 0 || reportedIndex < method.Parameters.Count) {
+                return reportedIndex;
+            }
+
+            for (int i = 0; i < method.Parameters.Count; i++) {
+                if (method.Parameters[i].ParameterType is ByReferenceType) {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private static ImmutableDictionary<string, ParameterUsageTrack> BuildResultDictionary(
@@ -269,7 +284,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
 
             void HandleStoreLocal(Instruction instruction) {
                 var variable = MonoModCommon.IL.GetReferencedVariable(method, instruction);
-                if (variable.VariableType.IsTruelyValueType()) return;
+                if (variable.VariableType is not { } variableType)
+                    throw new InvalidOperationException($"Missing local variable type in {method.GetDebugName()} at IL_{instruction.Offset:x4}, local {variable.Index}.");
+                if (variableType.IsTruelyValueType()) return;
 
                 foreach (var path in MonoModCommon.Stack.AnalyzeInstructionArgsSources(method, instruction, jumpSites)) {
                     foreach (var loadPath in MonoModCommon.Stack.AnalyzeStackTopTypeAllPaths(method, path.ParametersSources[0].Instructions.Last(), jumpSites)) {
@@ -395,13 +412,14 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                 }
             }
 
-            void HandleStoreArrayElement(Instruction instruction) {
+            void HandleStoreArrayElement(Instruction instruction, ArrayType? declaredArrayType = null) {
                 if (instruction.OpCode != OpCodes.Call && instruction.OpCode != OpCodes.Callvirt) {
                     foreach (var path in MonoModCommon.Stack.AnalyzeInstructionArgsSources(method, instruction, jumpSites)) {
                         HandleStoreArrayElementInstrustions(
                             instruction,
                             path.ParametersSources.First().Instructions.Last(),
-                            path.ParametersSources.Last().Instructions.Last());
+                            path.ParametersSources.Last().Instructions.Last(),
+                            declaredArrayType);
                     }
                 }
                 // To support multi-dim array, they isn't use stelem instruction but call
@@ -410,7 +428,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                         HandleStoreArrayElementInstrustions(
                             instruction,
                             path.ParametersSources.First().Instructions.Last(),
-                            path.ParametersSources.Last().Instructions.Last());
+                            path.ParametersSources.Last().Instructions.Last(),
+                            declaredArrayType);
                     }
                 }
             }
@@ -438,12 +457,17 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                 }
             }
 
-            void HandleStoreArrayElementInstrustions(Instruction storeInstruction, Instruction loadInstanceInstruction, Instruction loadValueInstruction) {
+            void HandleStoreArrayElementInstrustions(Instruction storeInstruction, Instruction loadInstanceInstruction, Instruction loadValueInstruction, ArrayType? declaredArrayType) {
                 // Get the instance object
                 var instancePath = MonoModCommon.Stack.AnalyzeStackTopTypeAllPaths(method, loadInstanceInstruction, jumpSites)
                     .First();
                 if (instancePath.StackTopType is null)
                     return;
+                var arrayType = declaredArrayType ?? instancePath.StackTopType as ArrayType;
+                if (arrayType is null) {
+                    Console.WriteLine($"[ParamFlowAnalyzer] Skip store to non-array {instancePath.StackTopType.FullName} in {method.GetDebugName()} at {storeInstruction}");
+                    return;
+                }
                 var instanceInstr = instancePath.RealPushValueInstruction;
 
                 // Get the value
@@ -464,7 +488,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                         instanceSingleParamTrace = new(valueSingleParamTraceKV.Value.TracedParameter, []);
                     }
                     foreach (var chain in valueSingleParamTraceKV.Value.PartTracingPaths) {
-                        if (instanceSingleParamTrace.PartTracingPaths.Add(chain.CreateEncapsulatedArrayInstance((ArrayType)instancePath.StackTopType, typeFlowSccIndex))) {
+                        if (instanceSingleParamTrace.PartTracingPaths.Add(chain.CreateEncapsulatedArrayInstance(arrayType, typeFlowSccIndex))) {
                             hasInnerChange = true;
                             instanceTraceHasChange = true;
                         }
@@ -477,7 +501,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                     }
                     valueSingleParamTrace = new(instanceSingleParamTraceKV.Value.TracedParameter, []);
                     foreach (var chain in instanceSingleParamTraceKV.Value.PartTracingPaths) {
-                        if (chain.TryExtendTracingWithArrayAccess((ArrayType)instancePath.StackTopType, typeFlowSccIndex, out var newChain)
+                        if (chain.TryExtendTracingWithArrayAccess(arrayType, typeFlowSccIndex, out var newChain)
                             && valueSingleParamTrace.PartTracingPaths.Add(newChain)) {
                             hasInnerChange = true;
                             valueTraceHasChange = true;
@@ -706,7 +730,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                             HandleLoadArrayElement(instruction, true);
                         }
                         else if (methodRef.Name == "Set") {
-                            HandleStoreArrayElement(instruction);
+                            HandleStoreArrayElement(instruction, arrayType);
                         }
                     }
                     return;
@@ -761,7 +785,13 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParameterFlowAnalysis
                 }
 
                 // Handle collection element load
-                if (CollectionElementLayer.IsLoadElementMethod(typeInheritance, method, instruction, out var tryGetOutParamIndexWithoutInstance)
+                bool isCollectionLoadMethod = CollectionElementLayer.IsLoadElementMethod(typeInheritance, method, instruction, out var tryGetOutParamIndexWithoutInstance);
+                if (isCollectionLoadMethod) {
+                    tryGetOutParamIndexWithoutInstance = NormalizeCollectionOutParameterIndex(
+                        resolvedMethod,
+                        tryGetOutParamIndexWithoutInstance);
+                }
+                if (isCollectionLoadMethod
                     // If its not a try-get method, element is just push on the stack like normal
                     && tryGetOutParamIndexWithoutInstance == -1) {
                     // Then we can handle this like normal load

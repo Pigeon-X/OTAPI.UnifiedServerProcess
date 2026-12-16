@@ -20,7 +20,8 @@ void PatchMessageBuffer(ModFwModder modder) {
 
 
     TypeDefinition messageBufferTypeDef = modder.Module.GetType("Terraria.MessageBuffer");
-    MethodDefinition origMethod = messageBufferTypeDef.GetMethod("GetData");
+    MethodDefinition origMethod = messageBufferTypeDef.Methods.Single(method =>
+        method.Name == "GetData" && method.Parameters.Count == 3);
     MethodDefinition overload = origMethod.Clone();
     var param_readbuffer = new ParameterDefinition("readbuffer", ParameterAttributes.None, byteRef.MakeArrayType());
     overload.Parameters.Add(param_readbuffer);

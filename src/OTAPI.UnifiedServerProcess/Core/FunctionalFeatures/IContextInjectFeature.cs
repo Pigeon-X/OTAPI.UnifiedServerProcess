@@ -193,7 +193,36 @@ namespace OTAPI.UnifiedServerProcess.Core.FunctionalFeatures
             var ilProcessor = modifyMethod.Body.GetILProcessor();
 
             var insertBeforeTargetArray = insertBeforeTargets.ToArray();
-            if (insertBeforeTargetArray.Length == 1) {
+            var callAtEntry = methodCallInstruction;
+            if (insertBeforeTargetArray.Length == 0
+                && contextParamInsertIndex == 0
+                && !vanillaCalleeRef.HasThis
+                && vanillaCalleeRef.Parameters.Count == 1
+                && modifyMethod.Body.ExceptionHandlers.Any(handler =>
+                    handler.HandlerType == ExceptionHandlerType.Catch && handler.HandlerStart == callAtEntry)) {
+                // A catch starts with the exception already on the stack.
+                var exceptionLocal = new VariableDefinition(vanillaCalleeRef.Parameters[0].ParameterType);
+                modifyMethod.Body.Variables.Add(exceptionLocal);
+                Instruction[] instructions = [
+                    MonoModCommon.IL.BuildVariableStore(modifyMethod, modifyMethod.Body, exceptionLocal),
+                    .. loads,
+                    MonoModCommon.IL.BuildVariableLoad(modifyMethod, modifyMethod.Body, exceptionLocal)
+                ];
+                ilProcessor.InsertBeforeSeamlessly(ref methodCallInstruction, out insertedFirstInstr, instructions);
+            }
+            else if (insertBeforeTargetArray.Length == 0) {
+                int callIndex = modifyMethod.Body.Instructions.IndexOf(methodCallInstruction);
+                string instructions = string.Join(Environment.NewLine, modifyMethod.Body.Instructions
+                    .Skip(Math.Max(0, callIndex - 12))
+                    .Take(25)
+                    .Select(instruction => $"IL_{instruction.Offset:X4}: {instruction.OpCode} {instruction.Operand}"));
+                throw new InvalidOperationException(
+                    $"No parameter sources found. Caller={modifyMethod.FullName}; adjustedCallee={calleeRef.FullName}; " +
+                    $"vanillaCallee={vanillaCalleeRef.FullName}; " +
+                    $"opcode={methodCallInstruction.OpCode}; IL_{methodCallInstruction.Offset:X4}; " +
+                    $"contextInsertIndex={contextParamInsertIndex}; argumentCount={vanillaCalleeRef.Parameters.Count}.{Environment.NewLine}{instructions}");
+            }
+            else if (insertBeforeTargetArray.Length == 1) {
                 var insertTarget = insertBeforeTargetArray[0];
                 if (insertTarget == methodCallInstruction) {
                     if (methodCallInstruction.Previous is not null && methodCallInstruction.Previous.OpCode == OpCodes.Constrained) {
@@ -263,11 +292,12 @@ namespace OTAPI.UnifiedServerProcess.Core.FunctionalFeatures
             Instruction[] loads) {
 
             var paths = MonoModCommon.Stack.AnalyzeInstructionArgsSources(modifyMethod, fieldStoreInstruction, point.GetMethodJumpSites(modifyMethod));
-            var defLoadValue = paths[0].ParametersSources[0].Instructions[0];
-
+            Instruction? defLoadValue = paths.Length == 1
+                ? paths[0].ParametersSources.FirstOrDefault()?.Instructions.FirstOrDefault()
+                : null;
 
             var ilProcessor = modifyMethod.Body.GetILProcessor();
-            if (paths.Length != 1
+            if (defLoadValue is null
                 || defLoadValue.OpCode == OpCodes.Dup
                 || defLoadValue.OpCode == OpCodes.Leave
                 || defLoadValue.OpCode == OpCodes.Leave_S) {
@@ -281,7 +311,13 @@ namespace OTAPI.UnifiedServerProcess.Core.FunctionalFeatures
                     MonoModCommon.IL.BuildVariableLoad(modifyMethod, modifyMethod.Body, local),
                 ];
 
-                ilProcessor.InsertBeforeSeamlessly(ref fieldStoreInstruction, out insertedFirstInstr, loads);
+                // The static store already has its value on the stack. Preserve any volatile prefix.
+                if (fieldStoreInstruction.Previous is { OpCode.Code: Code.Volatile } prefix) {
+                    ilProcessor.InsertBeforeSeamlessly(ref prefix, out insertedFirstInstr, loads);
+                }
+                else {
+                    ilProcessor.InsertBeforeSeamlessly(ref fieldStoreInstruction, out insertedFirstInstr, loads);
+                }
             }
             else {
                 ilProcessor.InsertBeforeSeamlessly(ref defLoadValue, out insertedFirstInstr, loads);

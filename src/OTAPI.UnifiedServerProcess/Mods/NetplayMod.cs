@@ -64,35 +64,4 @@ namespace Terraria
             return Netplay.Clients[clientIndex].IsConnected();
         }
     }
-    namespace Net
-    {
-        public class patch_NetManager : NetManager
-        {
-            [MonoMod.MonoModReplace]
-            public new void mfwh_Broadcast(NetPacket packet, [Optional] int ignoreClient) {
-                for (int i = 0; i < 256; i++) {
-                    if (i != ignoreClient && NetMessage.CheckCanSend(i)) {
-                        SendData(Netplay.Clients[i].Socket, packet);
-                    }
-                }
-            }
-
-            [MonoMod.MonoModReplace]
-            public new void mfwh_Broadcast(NetPacket packet, BroadcastCondition conditionToBroadcast, [Optional] int ignoreClient) {
-                for (int i = 0; i < 256; i++) {
-                    if (i != ignoreClient && NetMessage.CheckCanSend(i) && conditionToBroadcast(i)) {
-                        SendData(Netplay.Clients[i].Socket, packet);
-                    }
-                }
-            }
-
-            [MonoMod.MonoModReplace]
-            public new void mfwh_SendToClient(NetPacket packet, int playerId) {
-                if (!NetMessage.CheckCanSend(playerId)) {
-                    return;
-                }
-                SendData(Netplay.Clients[playerId].Socket, packet);
-            }
-        }
-    }
 }

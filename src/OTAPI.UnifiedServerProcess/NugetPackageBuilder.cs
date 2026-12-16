@@ -20,12 +20,14 @@ namespace OTAPI.UnifiedServerProcess
         public readonly string PackageMDFilePath = Path.Combine(nugetDocPath, packageName + ".md");
         public readonly string NuspecFilePath = Path.Combine(nugetDocPath, packageName + ".nuspec");
 
-        public void Build(ModFwModder modder, string otapiVersion, DirectoryInfo outputDir) {
+        public void Build(ModFwModder modder, string terrariaVersion, string otapiVersion, DirectoryInfo outputDir) {
             string nuspec_xml = File.ReadAllText(NuspecFilePath);
             string md = File.ReadAllText(PackageMDFilePath);
 
-            md = md.Replace("[INJECT_OTAPI_VERSION]", otapiVersion);
-            nuspec_xml = nuspec_xml.Replace("[INJECT_OTAPI_VERSION]", otapiVersion);
+            md = md.Replace("[INJECT_OTAPI_VERSION]", otapiVersion)
+                   .Replace("[INJECT_TERRARIA_VERSION]", terrariaVersion);
+            nuspec_xml = nuspec_xml.Replace("[INJECT_OTAPI_VERSION]", otapiVersion)
+                                   .Replace("[INJECT_TERRARIA_VERSION]", terrariaVersion);
 
             string version = GetNugetVersionFromAssembly<Patcher>();
             int gitIndex = version.IndexOf('+');
@@ -59,7 +61,7 @@ namespace OTAPI.UnifiedServerProcess
 
             nuspec_xml = nuspec_xml.Replace("[INJECT_YEAR]", DateTime.UtcNow.Year.ToString());
 
-            File.WriteAllText(Path.Combine(outputDir.FullName, "COPYING.txt"), File.ReadAllText("../../../../../LICENSE"));
+            File.Copy(Path.Combine(nugetDocPath, "LICENSE"), Path.Combine(outputDir.FullName, "COPYING.txt"), overwrite: true);
             File.WriteAllText(packageName + ".md", md);
 
             using (var nuspec = new MemoryStream(Encoding.UTF8.GetBytes(nuspec_xml))) {
@@ -73,6 +75,9 @@ namespace OTAPI.UnifiedServerProcess
                     string dest = Path.Combine("lib", platform);
                     packageBuilder.AddFiles(outputDir.FullName, "OTAPI.dll", dest);
                     packageBuilder.AddFiles(outputDir.FullName, "OTAPI.Runtime.dll", dest);
+                    if (modder.Module.AssemblyReferences.Any(reference => reference.Name == "OpenNAT")) {
+                        packageBuilder.AddFiles(outputDir.FullName, "OpenNAT.dll", dest);
+                    }
                 }
 
                 if (File.Exists(PackageFileName))

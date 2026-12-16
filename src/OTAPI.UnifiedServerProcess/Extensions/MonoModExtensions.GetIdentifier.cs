@@ -19,12 +19,21 @@ namespace OTAPI.UnifiedServerProcess.Extensions
         public static string GetIdentifier(this MethodReference method, bool withDeclaring, Dictionary<string, string> typeNameMap, HashSet<int>? makeByRefIfNot = null)
             => GetIdentifierCore(method, withDeclaring, typeNameMap, makeByRefIfNot, null);
 
+        public static string GetParameterIdentifier(this MethodReference method)
+            => GetIdentifierCore(method, true, null, null, null, includeReturnType: false);
+
+        public static string GetParameterIdentifier(this MethodReference method, bool withDeclaring,
+            Dictionary<string, string> typeNameMap, HashSet<int>? makeByRefIfNot = null)
+            => GetIdentifierCore(method, withDeclaring, typeNameMap, makeByRefIfNot, null,
+                includeReturnType: false);
+
         private static string GetIdentifierCore(
             MethodReference method,
             bool withDeclaring,
             Dictionary<string, string>? typeNameMap,
             HashSet<int>? makeByRefIfNot,
-            TypeDefinition[]? ignoreParams) {
+            TypeDefinition[]? ignoreParams,
+            bool includeReturnType = true) {
 
             ArgumentNullException.ThrowIfNull(method);
 
@@ -89,6 +98,10 @@ namespace OTAPI.UnifiedServerProcess.Extensions
             }
 
             identifierBuilder.Append(')');
+            if (includeReturnType) {
+                identifierBuilder.Append("->");
+                identifierBuilder.Append(GetParameterTypeName(methodToFormat.ReturnType, typeNameMap));
+            }
             return identifierBuilder.ToString();
         }
 

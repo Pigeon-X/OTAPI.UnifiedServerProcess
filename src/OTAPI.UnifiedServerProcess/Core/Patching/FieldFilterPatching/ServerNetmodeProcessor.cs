@@ -19,7 +19,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.FieldFilterPatching
             FieldDefinition netMode = mainTypeDef.GetField("netMode");
             FieldDefinition myPlayer = mainTypeDef.GetField("myPlayer");
             FieldDefinition hasPendingNetmodeChange = mainTypeDef.GetField("_hasPendingNetmodeChange");
-            MethodDefinition doUpdateMethodDef = mainTypeDef.GetMethod("mfwh_DoUpdate");
+            MethodDefinition doUpdateMethodDef = mainTypeDef.Methods.SingleOrDefault(method => method.Name == "mfwh_DoUpdate")
+                ?? mainTypeDef.GetMethod("DoUpdate");
             MethodDefinition cctorMethodDef = mainTypeDef.GetMethod(".cctor");
 
             Instruction[] inserts = [

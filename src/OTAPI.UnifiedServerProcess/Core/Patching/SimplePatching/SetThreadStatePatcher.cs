@@ -4,6 +4,7 @@ using OTAPI.UnifiedServerProcess.Core.FunctionalFeatures;
 using OTAPI.UnifiedServerProcess.Core.Patching.Framework;
 using OTAPI.UnifiedServerProcess.Extensions;
 using OTAPI.UnifiedServerProcess.Loggers;
+using System.Linq;
 
 namespace OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching
 {
@@ -13,8 +14,13 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching
         public override string Name => nameof(SetThreadStatePatcher);
 
         public override void Patch() {
-            this.ForceOverrideContextBoundCheck(module.GetType("Terraria.Main").GetMethod("mfwh_NeverSleep"), true);
-            this.ForceOverrideContextBoundCheck(module.GetType("Terraria.Main").GetMethod("mfwh_YouCanSleepNow"), true);
+            TypeDefinition main = module.GetType("Terraria.Main");
+            MethodDefinition neverSleep = main.Methods.SingleOrDefault(method => method.Name == "mfwh_NeverSleep")
+                ?? main.GetMethod("NeverSleep");
+            MethodDefinition canSleep = main.Methods.SingleOrDefault(method => method.Name == "mfwh_YouCanSleepNow")
+                ?? main.GetMethod("YouCanSleepNow");
+            this.ForceOverrideContextBoundCheck(neverSleep, true);
+            this.ForceOverrideContextBoundCheck(canSleep, true);
         }
     }
 }

@@ -29,10 +29,17 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
             TypeDefinition rootContextDef = arguments.RootContextDef;
 
             var contexts = arguments.ContextTypes.ToDictionary();
-            var contextReferenceGraph = contexts.ToDictionary(kv => kv.Value, kv => AnalyzeInstantiationReferences(contexts, kv.Value));
+            var rootContexts = contexts.Values.Where(context => context.nestedChain.Length == 1)
+                .ToDictionary(context => context.nestedChain[0]);
+            var contextReferenceGraph = rootContexts.Values.ToDictionary(
+                context => context,
+                context => AnalyzeInstantiationReferences(contexts, context)
+                    .Select(dependency => rootContexts[dependency.nestedChain[0]])
+                    .Where(dependency => !ReferenceEquals(dependency, context))
+                    .Distinct().ToArray());
 
             IEnumerable<ContextTypeData> order = DetermineInstantiationOrder(contextReferenceGraph)
-                .Where(x => x.ContextTypeDef.DeclaringType is null && !(x.IsReusedSingleton && !x.SingletonCtorCallShouldBeMoveToRootCtor));
+                .Where(x => !(x.IsReusedSingleton && !x.SingletonCtorCallShouldBeMoveToRootCtor));
 
             MethodDefinition rootContextCtor = rootContextDef.Methods.Single(m => m.IsConstructor && !m.IsStatic);
             rootContextCtor.Body.Instructions.Clear();
@@ -53,18 +60,21 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
             rootContextCtor.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         }
         public List<ContextTypeData> DetermineInstantiationOrder(Dictionary<ContextTypeData, ContextTypeData[]> dependencies) {
+            Dictionary<ContextTypeData, ContextTypeData[]> nonSelfDependencies = dependencies.ToDictionary(
+                entry => entry.Key,
+                entry => entry.Value.Where(dependency => !ReferenceEquals(dependency, entry.Key)).ToArray());
 
             // Build adjacency list and in-degree dictionary
             var adjacencyList = new Dictionary<ContextTypeData, List<ContextTypeData>>();
             var inDegree = new Dictionary<ContextTypeData, int>();
 
             // InitializeEn adjacency list and in-degree for all nodes
-            foreach (ContextTypeData type in dependencies.Keys) {
+            foreach (ContextTypeData type in nonSelfDependencies.Keys) {
                 adjacencyList[type] = [];
                 inDegree[type] = 0;
             }
             // Fill adjacency list and in-degree
-            foreach (KeyValuePair<ContextTypeData, ContextTypeData[]> kvp in dependencies) {
+            foreach (KeyValuePair<ContextTypeData, ContextTypeData[]> kvp in nonSelfDependencies) {
                 ContextTypeData currentType = kvp.Key;
                 ContextTypeData[] dependentTypes = kvp.Value;
 
@@ -96,15 +106,24 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
             }
 
             // Check for cycles
-            if (result.Count != dependencies.Count) {
+            if (result.Count != nonSelfDependencies.Count) {
                 // find all unresolved nodes
-                var unresolvedNodes = dependencies.Keys.Except(result).ToList();
-                List<List<ContextTypeData>> cycles = CycleTool.FindAllCycles(dependencies, unresolvedNodes);
+                var unresolvedNodes = nonSelfDependencies.Keys.Except(result).ToList();
+                List<List<ContextTypeData>> cycles = CycleTool.FindAllCycles(nonSelfDependencies, unresolvedNodes);
+                string unresolvedContextNames = string.Join(", ", unresolvedNodes
+                    .Select(context => context.ContextTypeDef.FullName)
+                    .OrderBy(name => name, StringComparer.Ordinal));
+                string cycleDescriptions = string.Join("; ", cycles.Select(cycle => string.Join(" -> ",
+                        cycle.Select(context => context.ContextTypeDef.FullName)
+                        .Append(cycle[0].ContextTypeDef.FullName))));
+                throw new InvalidOperationException(
+                    $"Context initialization dependencies contain cycles [{cycleDescriptions}]. Unresolved contexts: {unresolvedContextNames}");
             }
 
             return result;
         }
         public ContextTypeData[] AnalyzeInstantiationReferences(Dictionary<string, ContextTypeData> contexts, ContextTypeData context) {
+            Dictionary<string, ContextTypeData> contextsByTypeName = BuildContextReferenceLookup(contexts);
             Dictionary<string, ContextTypeData> visitedContext = [];
             Dictionary<string, MethodDefinition> visitedMethod = [];
             Stack<MethodBody> works = [];
@@ -131,8 +150,13 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
                         }
                     }
                 }
+                foreach (MethodDefinition constructor in FindDirectConstructors(body)) {
+                    if (visitedMethod.TryAdd(constructor.GetIdentifier(), constructor)) {
+                        works.Push(constructor.Body);
+                    }
+                }
                 foreach (Instruction? instruction in body.Instructions) {
-                    if (instruction.OpCode == OpCodes.Ldfld && contexts.TryGetValue(((FieldReference)instruction.Operand).FieldType.FullName, out ContextTypeData? referencedContext)) {
+                    if (instruction.OpCode == OpCodes.Ldfld && contextsByTypeName.TryGetValue(((FieldReference)instruction.Operand).FieldType.FullName, out ContextTypeData? referencedContext)) {
                         visitedContext.TryAdd(referencedContext.ContextTypeDef.FullName, referencedContext);
                     }
                     if (!callGraphRecorded) {
@@ -192,6 +216,27 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
 
             return visitedContext.Values.ToArray();
         }
+
+        internal static IEnumerable<MethodDefinition> FindDirectConstructors(MethodBody body) {
+            foreach (Instruction instruction in body.Instructions) {
+                if (instruction.OpCode != OpCodes.Newobj) {
+                    continue;
+                }
+                MethodDefinition? constructor = ((MethodReference)instruction.Operand).TryResolve();
+                if (constructor?.HasBody == true) {
+                    yield return constructor;
+                }
+            }
+        }
+
+        internal static Dictionary<string, ContextTypeData> BuildContextReferenceLookup(IReadOnlyDictionary<string, ContextTypeData> contexts) {
+            Dictionary<string, ContextTypeData> lookup = new(contexts, StringComparer.Ordinal);
+            foreach (ContextTypeData context in contexts.Values) {
+                lookup.TryAdd(context.ContextTypeDef.FullName, context);
+            }
+            return lookup;
+        }
+
         static class CycleTool
         {
             public static List<List<ContextTypeData>> FindAllCycles(
@@ -277,7 +322,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
 
             // Generate unique cycle hash
             public static string GetCycleHash(List<ContextTypeData> cycle) {
-                return string.Join("→", cycle.Take(cycle.Count - 1).Select(n => n.ContextTypeDef.FullName));
+                return string.Join("→", cycle.Select(n => n.ContextTypeDef.FullName));
             }
 
             // Format cycle display

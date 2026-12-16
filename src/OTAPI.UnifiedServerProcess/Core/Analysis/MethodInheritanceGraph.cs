@@ -263,7 +263,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis
 
             // Index methods per type using the "untyped" identifier to support generic instantiation matching.
             foreach (TypeDefinition type in typeOrder) {
-                typedMethods[type.FullName] = type.Methods.ToDictionary(m => m.GetIdentifier(false), m => m);
+                typedMethods[type.FullName] = type.Methods
+                    .GroupBy(m => m.GetIdentifier(false), StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             }
 
             // Seed chains with interface-to-implementation relationships (including through base types).

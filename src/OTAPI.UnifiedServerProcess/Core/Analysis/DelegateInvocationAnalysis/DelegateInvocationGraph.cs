@@ -31,7 +31,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.DelegateInvocationAnalysis
                 module.GetAllTypes()
                     .SelectMany(t => t.Methods)
                     .Where(m => m.HasBody)
-                    .ToDictionary(m => m.GetIdentifier())
+                    .GroupBy(m => m.GetIdentifier(), StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
             );
 
             int iteration = 0;
@@ -333,6 +334,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.DelegateInvocationAnalysis
                                 // Delegate from parameters input
                                 else {
                                     var paths = MonoModCommon.Stack.AnalyzeParametersSources(processingMethod, instruction, jumpSitess);
+                                    if (paths.Length == 0) {
+                                        break;
+                                    }
                                     var length = paths[0].ParametersSources.Length;
                                     for (var i = 0; i < length; i++) {
                                         var paramIndex = i;
@@ -355,6 +359,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.DelegateInvocationAnalysis
                                         List<DelegateInvocationData> combinedFroms = [];
 
                                         foreach (var argsPath in paths) {
+                                            if (i >= argsPath.ParametersSources.Length) {
+                                                continue;
+                                            }
 
                                             foreach (var loadValue in MonoModCommon.Stack.AnalyzeStackTopTypeAllPaths(processingMethod, argsPath.ParametersSources[i].Instructions.Last(), jumpSitess)) {
                                                 if (delegateTraces.TryGetValue(DelegateInvocationData.GenerateStackKey(processingMethod, loadValue.RealPushValueInstruction), out var combinedFrom)) {

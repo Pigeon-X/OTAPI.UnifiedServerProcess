@@ -10,7 +10,12 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.FieldFilterPatching
     public class AddHooksProcessor() : IFieldFilterArgProcessor
     {
         public void Apply(LoggedComponent logger, ref FilterArgumentSource source) {
-            foreach (TypeDefinition? type in source.MainModule.GetType("OTAPI.Hooks").NestedTypes) {
+            TypeDefinition? hooks = source.MainModule.GetType("OTAPI.Hooks");
+            if (hooks is null) {
+                return;
+            }
+
+            foreach (TypeDefinition? type in hooks.NestedTypes) {
                 foreach (FieldDefinition? field in type.Fields) {
                     source.ModifiedStaticFields.TryAdd(field.GetIdentifier(), field);
                 }

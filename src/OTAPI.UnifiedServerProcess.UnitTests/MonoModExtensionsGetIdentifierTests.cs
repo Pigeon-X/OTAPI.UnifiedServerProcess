@@ -31,8 +31,33 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             method.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
 
             Assert.Equal(
-                "Spec.Namespace.Type`2::Method`1(!!0,!1,!0,System.Int32)",
+                "Spec.Namespace.Type`2::Method`1(!!0,!1,!0,System.Int32)->System.Void",
                 method.GetIdentifier());
+        }
+
+        [Fact]
+        public void GetIdentifier_DistinguishesMethodsThatOnlyDifferByReturnType() {
+            using var module = ModuleDefinition.CreateModule("USP.GetIdentifier.ReturnType", ModuleKind.Dll);
+
+            var host = new TypeDefinition("Spec", "FloatIntUnion",
+                TypeAttributes.Public | TypeAttributes.Class,
+                module.TypeSystem.Object);
+            module.Types.Add(host);
+
+            var floatMethod = new MethodDefinition("op_Implicit",
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                module.TypeSystem.Single);
+            floatMethod.Parameters.Add(new ParameterDefinition(host));
+            host.Methods.Add(floatMethod);
+
+            var intMethod = new MethodDefinition("op_Implicit",
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                module.TypeSystem.Int32);
+            intMethod.Parameters.Add(new ParameterDefinition(host));
+            host.Methods.Add(intMethod);
+
+            Assert.NotEqual(floatMethod.GetIdentifier(), intMethod.GetIdentifier());
+            Assert.Equal(floatMethod.GetParameterIdentifier(), intMethod.GetParameterIdentifier());
         }
 
         [Fact]
@@ -59,7 +84,7 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             host.Methods.Add(ctor);
 
             Assert.Equal(
-                "Spec.Host::.ctor(System.Int32)",
+                "Spec.Host::.ctor(System.Int32)->System.Void",
                 ctor.GetIdentifier(withDeclaring: true, rootContext));
         }
 
@@ -90,8 +115,11 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             var makeByRefIfNot = new HashSet<int> { 0 };
 
             Assert.Equal(
-                "Spec.Host::MapParam(Spec.NewType&)",
+                "Spec.Host::MapParam(Spec.NewType&)->System.Void",
                 method.GetIdentifier(withDeclaring: true, typeNameMap, makeByRefIfNot));
+            Assert.Equal(
+                "Spec.Host::MapParam(Spec.NewType&)",
+                method.GetParameterIdentifier(withDeclaring: true, typeNameMap, makeByRefIfNot));
         }
 
         [Fact]
@@ -143,7 +171,7 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             method.Parameters.Add(new ParameterDefinition(nestedLeafRef));
 
             Assert.Equal(
-                "Spec.Host::Nest`2(Spec.Namespace.Type<!!1>.NestType<Spec.Namespace.TypeB>.TypeC)",
+                "Spec.Host::Nest`2(Spec.Namespace.Type<!!1>.NestType<Spec.Namespace.TypeB>.TypeC)->System.Void",
                 method.GetIdentifier());
         }
 
@@ -164,7 +192,7 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
                 module.TypeSystem.Void,
                 closedContainer);
 
-            Assert.Equal("Spec.Namespace.Container`1::Call()", methodRef.GetIdentifier());
+            Assert.Equal("Spec.Namespace.Container`1::Call()->System.Void", methodRef.GetIdentifier());
         }
 
         [Fact]
@@ -209,7 +237,7 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             var originalFlag = MonoModExtensions.ThrowOnGetIdentifierMetadataMismatch;
             try {
                 MonoModExtensions.ThrowOnGetIdentifierMetadataMismatch = false;
-                Assert.Equal("Spec.Host::M(Spec.Malformed<!0>)", method.GetIdentifier());
+            Assert.Equal("Spec.Host::M(Spec.Malformed<!0>)->System.Void", method.GetIdentifier());
             }
             finally {
                 MonoModExtensions.ThrowOnGetIdentifierMetadataMismatch = originalFlag;
@@ -242,11 +270,11 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             anonymousType.Methods.Add(ctorB);
 
             Assert.Equal(
-                "Spec.<>f__AnonymousType0::.ctor(alpha:System.Int32)",
+                "Spec.<>f__AnonymousType0::.ctor(alpha:System.Int32)->System.Void",
                 ctorA.GetIdentifier());
 
             Assert.Equal(
-                "Spec.<>f__AnonymousType0::.ctor(beta:System.Int32)",
+                "Spec.<>f__AnonymousType0::.ctor(beta:System.Int32)->System.Void",
                 ctorB.GetIdentifier());
         }
 
@@ -281,7 +309,7 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             ctorRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
 
             Assert.Equal(
-                "Spec.<>f__AnonymousType1::.ctor(alpha:System.Int32)",
+                "Spec.<>f__AnonymousType1::.ctor(alpha:System.Int32)->System.Void",
                 ctorRef.GetIdentifier());
         }
 
@@ -317,10 +345,10 @@ namespace OTAPI.UnifiedServerProcess.UnitTests
             var idB = ctorB.GetIdentifier();
 
             Assert.Equal(
-                "HookEvents.Terraria.Main.EntitySpriteDraw_Texture2D_Vector2_Nullable`1_Color_A::.ctor()",
+                "HookEvents.Terraria.Main.EntitySpriteDraw_Texture2D_Vector2_Nullable`1_Color_A::.ctor()->System.Void",
                 idA);
             Assert.Equal(
-                "HookEvents.Terraria.Main.EntitySpriteDraw_Texture2D_Vector2_Nullable`1_Color_B::.ctor()",
+                "HookEvents.Terraria.Main.EntitySpriteDraw_Texture2D_Vector2_Nullable`1_Color_B::.ctor()->System.Void",
                 idB);
             Assert.NotEqual(idA, idB);
         }

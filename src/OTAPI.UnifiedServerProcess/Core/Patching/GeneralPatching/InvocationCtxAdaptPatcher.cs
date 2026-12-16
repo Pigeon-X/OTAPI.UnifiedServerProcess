@@ -318,11 +318,6 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
                         }
                     }
 
-                    foreach (MethodDefinition? oldMethod in oldClosureType.Methods) {
-                        MethodDefinition newMethod = closureType.Methods.Single(m => m.Name == oldMethod.Name);
-                        ProcessMethod(arguments, mappedMethods, cachedClosureObjs, newMethod);
-                    }
-
                     closureVariable.VariableType = MonoModCommon.Structure.DeepMapTypeReference(closureVariable.VariableType, option);
 
                     // No overload in closure type, so we can only check the name and avoid managing the change of parameters in copy
@@ -397,8 +392,12 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
             if (anyModified) {
                 cachedClosureObjs.Add(closureObjData.ClosureType.FullName, userMethod, closureObjData);
                 closureObjData.ApplyMethod(containingType, userMethod, closureMethodDef, jumpSites);
-                if (!declaringChanged) {
-                    ProcessMethod(arguments, mappedMethods, cachedClosureObjs, closureMethodDef);
+                // Nested delegates need the context capture installed on the enclosing closure.
+                MethodDefinition[] methodsToProcess = declaringChanged
+                    ? closureObjData.ClosureType.Methods.Where(method => method.HasBody).ToArray()
+                    : [closureMethodDef];
+                foreach (var method in methodsToProcess) {
+                    ProcessMethod(arguments, mappedMethods, cachedClosureObjs, method);
                 }
                 return next;
             }
@@ -495,13 +494,14 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.GeneralPatching
                         key, userMethod,
                         closureObjData = ClosureData.CreateClosureByCaptureThis(arguments, declaringType, userMethod, closureTypeName));
                 }
-                else if (userMethod.Parameters[0].ParameterType.FullName == arguments.RootContextDef.FullName) {
+                else if (userMethod.Parameters.Count > 0 && userMethod.Parameters[0].ParameterType.FullName == arguments.RootContextDef.FullName) {
                     cachedClosureObjs.Add(
                         key, userMethod,
                         closureObjData = ClosureData.CreateClosureByCaptureParam(arguments, declaringType, userMethod, closureTypeName, userMethod.Parameters[0]));
                 }
                 else {
-                    throw new Exception("Unexpected: The first TracingParameter of the method is not the root context");
+                    throw new InvalidOperationException(
+                        $"Cannot capture root context in {userMethod.FullName} for delegate target {invocationRef.FullName}.");
                 }
             }
 

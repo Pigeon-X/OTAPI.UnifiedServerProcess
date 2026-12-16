@@ -16,7 +16,8 @@ void NetplayConnectionCheck(ModFwModder modder) {
     Console.WriteLine("Rewrited Terraria.RemoteClient.ResetSections");
 
     TypeDefinition remoteClientDef = modder.Module.GetType("Terraria.RemoteClient");
-    MethodDefinition mfwh_orig_ResetMDef = remoteClientDef.GetMethod("mfwh_orig_Reset");
+    MethodDefinition mfwh_orig_ResetMDef = remoteClientDef.Methods.SingleOrDefault(method => method.Name == "mfwh_orig_Reset")
+        ?? remoteClientDef.GetMethod("Reset");
     System.Collections.Generic.Dictionary<Instruction, System.Collections.Generic.List<Instruction>> jumpSites = MonoModCommon.Stack.BuildJumpSitesMap(mfwh_orig_ResetMDef);
 
     Instruction[] clearArrayInst = mfwh_orig_ResetMDef.Body.Instructions.Select(inst => {
@@ -69,7 +70,6 @@ namespace Terraria
         [MonoMod.MonoModReplace]
         public new void mfwh_orig_ctor_RemoteClient() {
             Name = "Anonymous";
-            StatusText = "";
             TileSections = new bool[2, 2];
             TileSectionsCheckTime = new uint[2, 2];
             SpamProjectileMax = 100f;

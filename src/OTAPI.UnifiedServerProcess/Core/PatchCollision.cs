@@ -219,6 +219,29 @@ namespace OTAPI.UnifiedServerProcess.Core
                 m.PrepareVariables(collisionStateMethodsById);
             }
 
+            HashSet<string> methodsWithSignatureChanges = collisionStateMethodsById.Values
+                .Where(method => method.VariablesByFieldName.Values.Any(variable => variable.Mode != VariableMode.Local))
+                .Select(method => method.Identifier)
+                .ToHashSet(StringComparer.Ordinal);
+
+            foreach (MethodDefinition caller in module.GetAllTypes().SelectMany(type => type.Methods).Where(method => method.HasBody)) {
+                if (collisionStateMethodsById.ContainsKey(caller.GetIdentifier())) {
+                    continue;
+                }
+
+                bool callsMethodWithSignatureChanges = caller.Body.Instructions.Any(instruction =>
+                    (instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt)
+                        && instruction.Operand is MethodReference callee
+                        && methodsWithSignatureChanges.Contains(callee.GetIdentifier()));
+
+                if (!callsMethodWithSignatureChanges) {
+                    continue;
+                }
+
+                var callerData = new MethodWithPreparedVariables(caller);
+                callerData.PrepareVariables(collisionStateMethodsById);
+            }
+
             // Methods that require signature changes (i.e. they need in/out params, not just locals).
             List<MethodWithPreparedVariables> signatureRewriteQueue =
                 [.. collisionStateMethodsById.Values.Where(m => m.VariablesByFieldName.Values.Any(v => v.Mode != VariableMode.Local))];
@@ -313,13 +336,10 @@ namespace OTAPI.UnifiedServerProcess.Core
                         var calleeId = methodRef.GetIdentifier();
                         if (methodsToRewriteById.TryGetValue(calleeId, out MethodWithPreparedVariables? calleeMethodData)) {
 
-                            Instruction? insertBefore = null;
+                            Instruction[] insertBeforeInstructions;
                             if (calleeMethodData.AnyOptionalParameter) {
                                 MonoModCommon.Stack.FlowPath<MonoModCommon.Stack.ParameterSource>[] paths = MonoModCommon.Stack.AnalyzeParametersSources(methodToRewrite.Method, instruction, methodToRewrite.JumpSitesCache);
-                                if (!paths.BeginAtSameInstruction(out _)) {
-                                    throw new InvalidOperationException($"Cannot handle multiple parameter source paths for optional parameter at call to {methodRef.GetDebugName()} in {methodToRewrite.Method.GetDebugName()}");
-                                }
-                                insertBefore = paths
+                                insertBeforeInstructions = paths
                                     .Select(path => {
                                         Instruction inst = path.ParametersSources[calleeMethodData.NonOptionalParameterCount + (methodRef.HasThis ? 1 : 0)].Instructions.First();
                                         var index = methodToRewrite.Method.Body.Instructions.IndexOf(inst);
@@ -329,11 +349,12 @@ namespace OTAPI.UnifiedServerProcess.Core
                                         return (inst, index);
                                     })
                                     .OrderBy(t => t.index)
-                                    .First()
-                                    .inst;
+                                    .Select(t => t.inst)
+                                    .Distinct()
+                                    .ToArray();
                             }
                             else {
-                                insertBefore = instruction;
+                                insertBeforeInstructions = [instruction];
                             }
 
 
@@ -344,14 +365,18 @@ namespace OTAPI.UnifiedServerProcess.Core
                                 if (methodToRewrite.VariablesByFieldName.TryGetValue(variable.FieldName, out VariableItem? item)) {
                                     if (variable.Mode == VariableMode.InParam) {
                                         insertedVariables.Add(item);
-                                        foreach (Instruction inst in item.CreatePushValueInstructions(methodToRewrite.Method)) {
-                                            ilProcessor.InsertBefore(insertBefore, inst);
+                                        foreach (Instruction insertBefore in insertBeforeInstructions) {
+                                            foreach (Instruction inst in item.CreatePushValueInstructions(methodToRewrite.Method)) {
+                                                ilProcessor.InsertBefore(insertBefore, inst);
+                                            }
                                         }
                                     }
                                     else if (variable.Mode == VariableMode.OutParam) {
                                         insertedVariables.Add(item);
-                                        foreach (Instruction inst in item.CreatePushAddressInstructions(methodToRewrite.Method)) {
-                                            ilProcessor.InsertBefore(insertBefore, inst);
+                                        foreach (Instruction insertBefore in insertBeforeInstructions) {
+                                            foreach (Instruction inst in item.CreatePushAddressInstructions(methodToRewrite.Method)) {
+                                                ilProcessor.InsertBefore(insertBefore, inst);
+                                            }
                                         }
                                     }
                                     else {
@@ -738,6 +763,7 @@ namespace OTAPI.UnifiedServerProcess.Core
             public readonly Dictionary<string, MethodWithPreparedVariables> CalleesById = [];
 
             private readonly HashSet<string> _preferredOutParamFieldNames = [];
+            private bool _preparingVariables;
 
             public readonly Dictionary<Instruction, List<Instruction>> JumpSitesCache;
 
@@ -763,6 +789,10 @@ namespace OTAPI.UnifiedServerProcess.Core
                 foreach (var item in shouldChangeToOutParam) {
                     _preferredOutParamFieldNames.Add(item);
                 }
+                if (_preparingVariables) {
+                    return;
+                }
+                _preparingVariables = true;
 
                 // First, look for direct field writes, this priority is highest
                 foreach (Instruction? instruction in Method.Body.Instructions) {
@@ -858,6 +888,7 @@ namespace OTAPI.UnifiedServerProcess.Core
                 else {
                     collection.Add(key, this);
                 }
+                _preparingVariables = false;
             }
         }
     }

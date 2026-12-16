@@ -14,7 +14,9 @@ public class PatchProjHookSets(ModuleDefinition module)
 {
     public void Patch() {
 
-        MethodDefinition setDefaultsMDef = module.GetType("Terraria.Projectile").GetMethod(nameof(Projectile.mfwh_SetDefaults));
+        TypeDefinition projectileType = module.GetType("Terraria.Projectile");
+        MethodDefinition setDefaultsMDef = projectileType.Methods.SingleOrDefault(method => method.Name == "mfwh_SetDefaults")
+            ?? projectileType.GetMethod(nameof(Projectile.SetDefaults));
 
         static List<StyleExtractor.Rule> CoalesceByAssignmentSite(IEnumerable<StyleExtractor.Rule> rules) {
             return [.. rules
@@ -43,7 +45,8 @@ public class PatchProjHookSets(ModuleDefinition module)
 
         mainTDef.Methods.Add(initProjHookMDef);
 
-        MethodDefinition mfwh_Initialize_AlmostEverything = mainTDef.GetMethod(nameof(Main.mfwh_Initialize_AlmostEverything));
+        MethodDefinition mfwh_Initialize_AlmostEverything = mainTDef.Methods.SingleOrDefault(method => method.Name == nameof(Main.mfwh_Initialize_AlmostEverything))
+            ?? mainTDef.GetMethod(nameof(Main.Initialize_AlmostEverything));
 
         FieldDefinition field = mainTDef.GetField("projHook");
 

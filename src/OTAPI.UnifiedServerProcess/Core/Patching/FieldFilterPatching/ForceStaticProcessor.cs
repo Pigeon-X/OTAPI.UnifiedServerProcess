@@ -29,6 +29,9 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.FieldFilterPatching
             "Terraria.HitTile",
             // global share buffer pool
             "Terraria.Net.LegacyNetBufferPool",
+            // Native transport state belongs to the socket, outside world contexts.
+            "GNS_API",
+            "Terraria.Net.Sockets.GNS_Socket",
             // ignore UIElement._idCounter and UniqueId, it is unused
             "Terraria.UI.UIElement",
         ];

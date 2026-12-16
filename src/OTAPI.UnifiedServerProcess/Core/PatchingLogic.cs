@@ -7,6 +7,8 @@ using OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching;
 using OTAPI.UnifiedServerProcess.Extensions;
 using OTAPI.UnifiedServerProcess.Loggers;
 using System.Collections.Generic;
+using System.Linq;
+using Mono.Cecil.Cil;
 
 namespace OTAPI.UnifiedServerProcess.Core
 {
@@ -17,6 +19,8 @@ namespace OTAPI.UnifiedServerProcess.Core
             new PatchProjHookSets(module).Patch();
             new PatchCollision(module).Patch();
             new NetworkLogicPruner(module).Prune("Terraria.Player");
+            RemoveUnusedCodePatcherAtBegin.IsolateInitializerValidation(module);
+            PreserveNetworkTextObjectFormatting(module);
 
             AnalyzerGroups analyzers = new AnalyzerGroups(logger, module);
             // var cacheHelper = new CacheManager(logger);
@@ -86,6 +90,32 @@ namespace OTAPI.UnifiedServerProcess.Core
                 .Then(new InitLocalsFixPatcher(logger, module))
 
                 .Execute();
+        }
+
+        private static void PreserveNetworkTextObjectFormatting(ModuleDefinition module) {
+            if (module.Assembly.Name.Version != new System.Version(1, 4, 6, 2)) {
+                return;
+            }
+
+            var networkText = module.GetType("Terraria.Localization.NetworkText");
+            var convert = networkText.GetMethod("ConvertSubstitutionsToNetworkText");
+            Instruction formatCall = convert.Body.Instructions.Single(instruction =>
+                instruction.OpCode == OpCodes.Callvirt && instruction.Operand is MethodReference method &&
+                method.FullName == "System.String System.Object::ToString()");
+
+            var formatObject = new MethodDefinition("FormatObjectSubstitution",
+                MethodAttributes.Private | MethodAttributes.Static, module.TypeSystem.String);
+            formatObject.Parameters.Add(new ParameterDefinition("value", ParameterAttributes.None, module.TypeSystem.Object));
+            networkText.Methods.Add(formatObject);
+            var convertType = new TypeReference("System", "Convert", module, module.TypeSystem.CoreLibrary);
+            var format = new MethodReference("ToString", module.TypeSystem.String, convertType);
+            format.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+            var il = formatObject.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, format);
+            il.Emit(OpCodes.Ret);
+            formatCall.OpCode = OpCodes.Call;
+            formatCall.Operand = formatObject;
         }
     }
 }

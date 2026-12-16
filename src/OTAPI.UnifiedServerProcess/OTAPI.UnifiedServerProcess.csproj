@@ -16,10 +16,13 @@
 
 	<ItemGroup>
 		<Mods Include="Mods/*.cs" />
+		<None Include="../../docs/OTAPI.USP.md;../../docs/OTAPI.USP.nuspec"
+		      Link="package/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="../../LICENSE" Link="package/LICENSE" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 	
 	<ItemGroup>
-	  <PackageReference Include="OTAPI.Upcoming" Version="3.3.6" />
+	  <PackageReference Include="OTAPI.Upcoming" Version="3.3.18" />
 	  <PackageReference Include="MonoMod.RuntimeDetour.HookGen" Version="22.7.31.1" />
 		<PackageReference Include="ModFramework.Modules.CSharp" Version="1.1.15" />
 	</ItemGroup>
@@ -27,6 +30,10 @@
 	<ItemGroup>
 		<ProjectReference Include="..\TrProtocol\TrProtocol.csproj" />
 	</ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OTAPI.UnifiedServerProcess.UnitTests" />
+  </ItemGroup>
 
 	<Target Name="PreBuild" BeforeTargets="PreBuildEvent">
 		<ItemGroup>

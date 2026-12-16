@@ -22,7 +22,38 @@ using Terraria.DataStructures;
 [Modification(ModType.PostMerge, "Replace the old tile with struct TileData", ModPriority.Last)]
 [MonoMod.MonoModIgnore]
 void PatchTileSystem(ModFwModder modder) {
+    if (modder.Module.GetType("Terraria.ITile") is null) {
+        if (HasCurrentTileContract(modder.Module)) {
+            Console.WriteLine("TileProviderMod skipped: OTAPI already uses TileData, RefTileData, and TileCollection.");
+            return;
+        }
+
+        throw new InvalidOperationException("Terraria.ITile is absent and the current TileData/RefTileData/TileCollection contract is incomplete.");
+    }
+
     new TileSystemPatchLogic(modder).Patch();
+
+    bool HasCurrentTileContract(ModuleDefinition module) {
+        TypeDefinition? tileData = module.GetType("Terraria.TileData");
+        TypeDefinition? refTileData = module.GetType("Terraria.RefTileData");
+        TypeDefinition? tileCollection = module.GetType("Terraria.TileCollection");
+        TypeDefinition? mainSystemContext = module.GetType("Terraria.MainSystemContext");
+        TypeDefinition? tileConstants = module.GetType("Terraria.Tile");
+
+        MethodDefinition? dataGetter = refTileData?.Methods.SingleOrDefault(method => method.Name == "get_Data");
+        MethodDefinition? itemGetter = tileCollection?.Methods.SingleOrDefault(method => method.Name == "get_Item" && method.Parameters.Count == 2);
+        MethodDefinition? refTileGetter = tileCollection?.Methods.SingleOrDefault(method => method.Name == "GetRefTile" && method.Parameters.Count == 2);
+        FieldDefinition? tileField = mainSystemContext?.Fields.SingleOrDefault(field => field.Name == "tile");
+
+        return tileData?.IsValueType == true &&
+            refTileData?.IsValueType == true &&
+            dataGetter?.ReturnType is ByReferenceType { ElementType.FullName: "Terraria.TileData" } &&
+            itemGetter?.ReturnType is ByReferenceType { ElementType.FullName: "Terraria.TileData" } &&
+            refTileGetter?.ReturnType.FullName == "Terraria.RefTileData" &&
+            tileField?.FieldType.FullName == "Terraria.TileCollection" &&
+            tileConstants is { IsAbstract: true, IsSealed: true } &&
+            !module.GetTypeReferences().Any(type => type.FullName == "Terraria.ITile");
+    }
 }
 
 /*  RefTileModel (Named as refTile in variable naming) and TileData& (Named as tileRef in variable naming) are completely 
@@ -117,9 +148,13 @@ class TileSystemPatchLogic
             .GetAllTypes()
             .Where(t => !t.Name.OrdinalStartsWith("<>f__AnonymousType"))
             .SelectMany(x => x.Methods)
-            .ToDictionary(x => x.GetIdentifier(), x => x);
+            .ToDictionary(x => x.GetIdentifier() + "|" + x.ReturnType.FullName, x => x);
+        Dictionary<string, MethodDefinition[]> methodsByParameterIdentifier = allMethods.Values
+            .GroupBy(method => method.GetParameterIdentifier())
+            .ToDictionary(group => group.Key, group => group.Take(2).ToArray());
 
-        Adjust_RelinkModifiedComponets(modder, modifiedTileParameters, allMethods, fieldShouldAdjust, methodShouldAdjust, out var fieldReferences, out var methodsReferences);
+        Adjust_RelinkModifiedComponets(modder, modifiedTileParameters, allMethods, methodsByParameterIdentifier,
+            fieldShouldAdjust, methodShouldAdjust, out var fieldReferences, out var methodsReferences);
 
         var tileOperateMethodsArray = methodShouldAdjust.Values.ToArray();
 
@@ -130,6 +165,7 @@ class TileSystemPatchLogic
     }
 
     private void Adjust_CleanupOldTile() {
+        PatchExecutor.ReplaceTypeReferences(modder.Module, tileTypeOldDef, tileTypeDef);
         modder.Module.Types.Remove(tileTypeOldDef);
         tileTypeImplDef.Interfaces.Clear();
         foreach (var method in tileTypeImplDef.Methods.ToArray()) {
@@ -162,10 +198,14 @@ class TileSystemPatchLogic
         Dictionary<string, MethodDefinition> refTileTransferMethods = [];
 
         Dictionary<string, (MethodDefinition refVersion, bool applied)> retRefModelMethodMaps = new() {
-            { modder.Module.GetType("OTAPI.Hooks/Tile").Methods.First(m => m.Name == "InvokeCreate" && m.Parameters.Count == 0).GetIdentifier(), (refTile_GetTempMDef, true) },
             { tileCreate.GetIdentifier(), (refTile_GetTempMDef, true) },
             { tileCollectionDef.GetMethod("get_Item").GetIdentifier(), (tileCollection_GetRefTileMDef, true) }
         };
+        TypeDefinition? tileHookType = modder.Module.GetType("OTAPI.Hooks/Tile");
+        MethodDefinition? tileCreateHook = tileHookType?.Methods.FirstOrDefault(method => method.Name == "InvokeCreate" && method.Parameters.Count == 0);
+        if (tileCreateHook is not null) {
+            retRefModelMethodMaps[tileCreateHook.GetIdentifier()] = (refTile_GetTempMDef, true);
+        }
 
         foreach (var method in tileOperateMethodsArray) {
 
@@ -847,7 +887,7 @@ class TileSystemPatchLogic
                                     }
                                 }
 
-                                if (allMethods.TryGetValue(calleeRef.GetIdentifier(), out var calleeDef)) {
+                    if (allMethods.TryGetValue(calleeRef.GetIdentifier() + "|" + calleeRef.ReturnType.FullName, out var calleeDef)) {
 
                                     if (!calleeDef.Parameters.Any(p => IsTileType(p.ParameterType))) {
 
@@ -1102,7 +1142,7 @@ class TileSystemPatchLogic
 
                                 var calleeRef = (MethodReference)instruction.Operand!;
 
-                                if (allMethods.TryGetValue(calleeRef.GetIdentifier(), out var calleeDef)) {
+                    if (allMethods.TryGetValue(calleeRef.GetIdentifier() + "|" + calleeRef.ReturnType.FullName, out var calleeDef)) {
 
                                     if (!calleeDef.Parameters.Any(p => IsTileType(p.ParameterType)) && !(IsTileType(calleeDef.DeclaringType) && calleeDef.HasThis)) {
                                         break;
@@ -1463,6 +1503,7 @@ class TileSystemPatchLogic
     private void Adjust_RelinkModifiedComponets(ModFwModder modder,
         Dictionary<string, HashSet<int>> modifiedTileParameters,
         Dictionary<string, MethodDefinition> allMethods,
+        Dictionary<string, MethodDefinition[]> methodsByParameterIdentifier,
         Dictionary<string, FieldDefinition> fieldShouldAdjust,
         Dictionary<string, MethodDefinition> methodShouldAdjust,
         out Dictionary<string, Dictionary<string, MethodDefinition>> fieldReferences,
@@ -1507,7 +1548,17 @@ class TileSystemPatchLogic
                                 }
                             }
 
-                            if (allMethods.TryGetValue(calleeRef.GetIdentifier(true, tileNameMap, shouldBeReferenceExculdeThis), out var methodDefinition)) {
+                            string mappedIdentifier = calleeRef.GetIdentifier(true, tileNameMap, shouldBeReferenceExculdeThis);
+                            bool foundMethod = allMethods.TryGetValue(mappedIdentifier + "|" + calleeRef.ReturnType.FullName, out var methodDefinition);
+                            if (!foundMethod) {
+                                string parameterIdentifier = calleeRef.GetParameterIdentifier(true, tileNameMap, shouldBeReferenceExculdeThis);
+                                if (methodsByParameterIdentifier.TryGetValue(parameterIdentifier, out var matches)
+                                    && matches.Length == 1) {
+                                    methodDefinition = matches[0];
+                                    foundMethod = true;
+                                }
+                            }
+                            if (foundMethod && methodDefinition is not null) {
                                 instruction.Operand = MonoModCommon.Structure.DeepMapMethodReference(methodDefinition, new());
                             }
                             else {
@@ -1519,7 +1570,7 @@ class TileSystemPatchLogic
 
                             var declaringType = calleeRef.DeclaringType;
 
-                            if (allMethods.TryGetValue(calleeRef.GetIdentifier(true, tileNameMap), out var methodDefinition)) {
+                if (allMethods.TryGetValue(calleeRef.GetIdentifier(true, tileNameMap) + "|" + calleeRef.ReturnType.FullName, out var methodDefinition)) {
                                 instruction.Operand = MonoModCommon.Structure.DeepMapMethodReference(methodDefinition, new());
                             }
                         }

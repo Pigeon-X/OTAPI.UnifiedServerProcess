@@ -45,7 +45,8 @@ namespace OTAPI.UnifiedServerProcess.Core.Analysis.ParamModificationAnalysis
                 module.GetAllTypes()
                 .SelectMany(t => t.Methods)
                 .Where(m => m.HasBody)
-                .ToDictionary(m => m.GetIdentifier())
+                .GroupBy(m => m.GetIdentifier(), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
             );
 
             int iteration = 0;

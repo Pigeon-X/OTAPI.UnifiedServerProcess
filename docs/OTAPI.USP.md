@@ -13,7 +13,7 @@ Unlike standard OTAPI builds, this package introduces a **breaking change** by r
 
 ## Compatibility
 
-- Terraria: **1.4.4.9**
+- Terraria: **[INJECT_TERRARIA_VERSION]**
 - OTAPI: `[INJECT_OTAPI_VERSION]`
 
 ## Important Notes

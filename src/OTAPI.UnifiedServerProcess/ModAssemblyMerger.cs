@@ -47,6 +47,15 @@ namespace OTAPI.UnifiedServerProcess
                             AdjustInstructions(module, mod, type, mappedType);
                         }
                     }
+                    foreach (TypeDefinition? type in module.GetAllTypes()) {
+                        foreach (MethodDefinition? method in type.Methods.Where(method => method.HasBody)) {
+                            foreach (Instruction? instruction in method.Body.Instructions) {
+                                if (instruction.Operand is FieldReference field && field.DeclaringType is null) {
+                                    instruction.Operand = new FieldReference(field.Name, field.FieldType, type);
+                                }
+                            }
+                        }
+                    }
                 }
                 return ModContext.EApplyResult.Continue;
             };
@@ -176,11 +185,12 @@ namespace OTAPI.UnifiedServerProcess
                         continue;
                     }
                     if (inst.Operand is FieldReference fieldRef) {
+                        TypeReference? originalDeclaringType = fieldRef.DeclaringType;
                         TypeReference declaringType = fieldRef.DeclaringType;
                         TypeReference fieldType = fieldRef.FieldType;
                         RedirectTypeRef(target, mod, ref declaringType);
                         RedirectTypeRef(target, mod, ref fieldType);
-                        fieldRef = new FieldReference(fieldRef.Name, fieldType, declaringType);
+                        fieldRef = new FieldReference(fieldRef.Name, fieldType, declaringType ?? originalDeclaringType ?? mappedType);
                         inst.Operand = fieldRef;
                     }
                     else if (inst.Operand is MethodReference methodRef) {
@@ -262,7 +272,7 @@ namespace OTAPI.UnifiedServerProcess
                     foreach (GenericParameterConstraint? constraint in genericParam.Constraints) {
                         TypeReference constraintType = constraint.ConstraintType;
                         RedirectTypeRef(target, mod, ref constraintType);
-                        genericParam.Constraints.Add(new GenericParameterConstraint(constraintType));
+                        mappedGenericParam.Constraints.Add(new GenericParameterConstraint(constraintType));
                     }
                     mappedMethod.GenericParameters.Add(mappedGenericParam);
                 }
@@ -528,7 +538,8 @@ namespace OTAPI.UnifiedServerProcess
             if (anyChanged) {
                 if (reference is TypeDefinition td) {
                     if (td.HasGenericParameters) {
-                        reference = target.GetType(td.FullName);
+                        reference = target.GetAllTypes().FirstOrDefault(type => type.FullName == td.FullName)
+                            ?? throw new TypeLoadException($"Unable to map generic type '{td.FullName}' into '{target.Name}'.");
                     }
                     else {
                         var tmp = new TypeReference(reference.Namespace, reference.Name, target, scope, reference.IsValueType) {

@@ -101,7 +101,7 @@ namespace OTAPI.UnifiedServerProcess.Extensions
                 return CacheAndReturn(cacheKey, false);
 
             // String is normally behave like a value type
-            if (!type.IsValueType && type.FullName != type.Module.TypeSystem.String.FullName)
+            if (!type.IsValueType && type.MetadataType != MetadataType.String)
                 return CacheAndReturn(cacheKey, false);
 
             TypeDefinition? typeDef = type.TryResolve();

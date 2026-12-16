@@ -22,27 +22,89 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching
         public MethodCallGraph MethodCallGraph => methodCallGraph;
 
         public override void Patch() {
-            foreach (MethodDefinition? method in module.GetType("Terraria.Initializers.DyeInitializer/<>c").Methods) {
-                if (method.Name.StartsWith("<LoadLegacyHairdyes>")) {
+            TypeDefinition? dyeInitializer = module.GetType("Terraria.Initializers.DyeInitializer/<>c");
+            if (dyeInitializer is not null) {
+                foreach (MethodDefinition method in dyeInitializer.Methods) {
+                    if (method.Name.StartsWith("<LoadLegacyHairdyes>")) {
+                        ClearMethodBody(method);
+                    }
+                }
+            }
+            ClearMethodBodyIfPresent("Terraria.Lang", "InitGlobalSubstitutions");
+            ClearMethodBodyIfPresent("Terraria.Graphics.FinalFractalHelper/FinalFractalProfile", "StripDust");
+            ClearMethodBodyIfPresent("Microsoft.Xna.Framework.GameWindow", "get_Title");
+
+            TypeDefinition? minecart = module.GetType("Terraria.DelegateMethods/Minecart");
+            if (minecart is not null) {
+                foreach (MethodDefinition method in minecart.Methods) {
+                    if (method.IsConstructor || method.ReturnType.FullName != module.TypeSystem.Void.FullName) {
+                        continue;
+                    }
                     ClearMethodBody(method);
                 }
             }
-            ClearMethodBody(module.GetType("Terraria.Lang").GetMethod("InitGlobalSubstitutions"));
-            ClearMethodBody(module.GetType("Terraria.Graphics.FinalFractalHelper/FinalFractalProfile").GetMethod("StripDust"));
-            ClearMethodBody(module.GetType("Microsoft.Xna.Framework.GameWindow").GetMethod("get_Title"));
 
-            foreach (MethodDefinition? method in module.GetType("Terraria.DelegateMethods/Minecart").Methods) {
-                if (method.IsConstructor || method.ReturnType.FullName != module.TypeSystem.Void.FullName) {
-                    continue;
-                }
-                ClearMethodBody(method);
+            ClearMethodBodyIfPresent("Terraria.Mount", "MeowcartLandingSound");
+            ClearMethodBodyIfPresent("Terraria.Mount", "MeowcartBumperSound");
+
+            ClearExHandler(FindMethod("Terraria.Localization.LanguageManager", "LoadFromContentSources"));
+        }
+
+        internal static void IsolateInitializerValidation(ModuleDefinition module) {
+            TypeDefinition? soundStyle = module.GetType("Terraria.Audio.LegacySoundStyle");
+            if (module.Assembly.Name.Version != new System.Version(1, 4, 6, 2) || soundStyle is null) {
+                return;
             }
 
-            TypeDefinition mountTypeDef = module.GetType("Terraria.Mount");
-            ClearMethodBody(mountTypeDef.GetMethod("MeowcartLandingSound"));
-            ClearMethodBody(mountTypeDef.GetMethod("MeowcartBumperSound"));
+            // Sound IDs are created before WorldGen. The general assertion failure path
+            // broadcasts through WorldGen, whose secret-seed constructor reads SoundID.
+            var soundId = module.GetType("Terraria.ID.SoundID");
+            var linearCurve = module.GetType("Terraria.DataStructures.GameDifficultyData/LinearCurve");
+            // The immutable curve feeds Projectile's parameterless constructor and
+            // must not capture a world merely to report malformed curve keys.
+            var assertions = soundStyle.Methods.Where(method => method.IsConstructor)
+                .Concat(soundId.Methods.Where(method => method.Name == "CreateTrackable"))
+                .Concat(linearCurve.Methods.Where(method => method.IsConstructor && !method.IsStatic))
+                .Where(method => method.HasBody)
+                .SelectMany(method => method.Body.Instructions)
+                .Where(instruction => instruction.OpCode == OpCodes.Call &&
+                    instruction.Operand is MethodReference method &&
+                    method.FullName == "System.Void Terraria.Testing.Invariant::Assert(System.Boolean,System.String)")
+                .ToArray();
+            if (assertions.Length != 4) {
+                throw new System.InvalidOperationException("Unexpected Terraria 1.4.6.2 initializer assertions.");
+            }
 
-            ClearExHandler(module.GetType("Terraria.Localization.LanguageManager").GetMethod("LoadFromContentSources"));
+            var validate = new MethodDefinition("ValidateInitializerArgument",
+                MethodAttributes.Assembly | MethodAttributes.Static, module.TypeSystem.Void);
+            validate.Parameters.Add(new ParameterDefinition("condition", ParameterAttributes.None, module.TypeSystem.Boolean));
+            validate.Parameters.Add(new ParameterDefinition("message", ParameterAttributes.None, module.TypeSystem.String));
+            soundStyle.Methods.Add(validate);
+            var il = validate.Body.GetILProcessor();
+            var done = il.Create(OpCodes.Ret);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Brtrue, done);
+            il.Emit(OpCodes.Ldarg_1);
+            var exception = new TypeReference("System", "ArgumentException", module, module.TypeSystem.CoreLibrary);
+            var constructor = new MethodReference(".ctor", module.TypeSystem.Void, exception) { HasThis = true };
+            constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+            il.Emit(OpCodes.Newobj, constructor);
+            il.Emit(OpCodes.Throw);
+            il.Append(done);
+
+            foreach (Instruction assertion in assertions) {
+                assertion.Operand = validate;
+            }
+        }
+
+        private MethodDefinition? FindMethod(string typeName, string methodName) =>
+            module.GetType(typeName)?.Methods.SingleOrDefault(method => method.Name == methodName);
+
+        private void ClearMethodBodyIfPresent(string typeName, string methodName) {
+            MethodDefinition? method = FindMethod(typeName, methodName);
+            if (method?.HasBody == true) {
+                ClearMethodBody(method);
+            }
         }
 
         private void ClearMethodBody(MethodDefinition method) {
@@ -64,7 +126,7 @@ namespace OTAPI.UnifiedServerProcess.Core.Patching.SimplePatching
             method.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         }
 
-        private static void ClearExHandler(MethodDefinition method) {
+        private static void ClearExHandler(MethodDefinition? method) {
             if (method?.HasBody != true) return;
 
             MethodBody body = method.Body;
