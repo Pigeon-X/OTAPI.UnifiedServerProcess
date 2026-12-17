@@ -9,13 +9,13 @@ USP compiles a patched Terraria core into two assemblies:
 
 ## Pigeon-X · Terraria 1.4.6.2
 
-This tag uses OTAPI.Upcoming 3.3.18. It fixes the assembly scope of ThreadLocal<T> and generic member signatures used by Terraria.TileData.NULLREF and EMPTYREF. The companion [UnifierTSL tree](https://github.com/Pigeon-X/UnifierTSL/tree/1.4.6.2) requires the local package `OTAPI.USP 1.2.0-terraria.1.4.6.2`. The game version is the Git tag. No public NuGet release is required.
+The current build guards disconnect logging when the socket or endpoint has already gone away. It also aligns the parallel world hash local with TileCollection. This build uses OTAPI.Upcoming 3.3.18. It fixes the assembly scope of ThreadLocal<T> and generic member signatures used by Terraria.TileData.NULLREF and EMPTYREF. The companion [UnifierTSL tree](https://github.com/Pigeon-X/UnifierTSL/tree/main) requires the local package `OTAPI.USP 1.2.1-terraria.1.4.6.2`. The game version is the Git tag. No public NuGet release is required.
 
 Use a clean checkout with a .NET 9 runtime and a current SDK supporting net9.0. From this repository root in PowerShell, run the following commands. The patcher rewrites files in its working directory, so use a fresh copy of the build output.
 
 ```powershell
-$v = '1.2.0-terraria.1.4.6.2'
-$flags = @("-p:Version=$v", "-p:InformationalVersion=$v", '-p:AssemblyVersion=1.2.0.0', '-p:FileVersion=1.2.0.0', '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:DisableGitVersion=true')
+$v = '1.2.1-terraria.1.4.6.2'
+$flags = @("-p:Version=$v", "-p:InformationalVersion=$v", '-p:AssemblyVersion=1.2.0.0', '-p:FileVersion=1.2.0.0', '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:DisableGitVersion=true', '-p:DisableGitVersionTask=true')
 dotnet test src/OTAPI.UnifiedServerProcess.UnitTests -c Release @flags
 if ($LASTEXITCODE) { throw 'Tests failed' }
 dotnet build src/OTAPI.UnifiedServerProcess -c Release @flags

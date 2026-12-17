@@ -9,6 +9,7 @@ using System.Linq;
 [Modification(ModType.PreWrite, "Import cross-module references", ModPriority.Early)]
 [MonoMod.MonoModIgnore]
 void ImportCrossModuleReferences(ModFwModder modder) {
+    RuntimeCompatibility.Apply(modder.Module);
     int imported = PatchExecutor.ImportCrossModuleReferences(modder.Module);
     Console.WriteLine($"Imported {imported} cross-module references");
     var detachedSignatures = new HashSet<string>(StringComparer.Ordinal);
