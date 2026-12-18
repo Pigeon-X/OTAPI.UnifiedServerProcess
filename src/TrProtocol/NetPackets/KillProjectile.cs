@@ -1,10 +1,13 @@
-﻿using TrProtocol.Models.Interfaces;
+using TrProtocol.Models.Interfaces;
+
+using Microsoft.Xna.Framework;
+
 
 namespace TrProtocol.NetPackets;
 
-public partial struct KillProjectile : INetPacket, IProjSlot, IPlayerSlot
+public partial struct KillProjectile : INetPacket
 {
     public readonly MessageID Type => MessageID.KillProjectile;
-    public short ProjSlot { get; set; }
-    public byte PlayerSlot { get; set; }
+    public int PackedKey; // Terraria 329: spawner, index and generation share one Int32.
+    public Vector2 FinalPosition;
 }
